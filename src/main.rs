@@ -109,6 +109,20 @@ impl Mandelbrot {
             return Some(1);
         };
 
+        // Main cardioid check
+        let x_minus_quarter = pos_x - 0.25;
+        let y2 = pos_y * pos_y;
+        let q = x_minus_quarter * x_minus_quarter + y2;
+        if q * (q + x_minus_quarter) < 0.25 * y2 {
+            return None;
+        }
+
+        // Period-2 bulb check
+        let x_plus_one = pos_x + 1.0;
+        if x_plus_one * x_plus_one + y2 < 0.0625 {
+            return None;
+        }
+
         let mut xn: f64 = 0.0;
         let mut yn: f64 = 0.0;
         let mut xn_1_power: f64 = 0.0;
@@ -217,18 +231,28 @@ impl Mandelbrot {
         let min_x = self.center_x - ((self.scale * WINDOW_WIDTH as f64) / 2.0);
         let max_y = self.center_y + ((self.scale * WINDOW_HEIGHT as f64) / 2.0);
 
-        frame
-            .par_chunks_exact_mut(4)
-            .enumerate()
-            .for_each(|(i, pixel)| {
-                let x = min_x + ((i % WINDOW_WIDTH as usize) as f64) * self.scale;
-                let y = max_y - ((i / WINDOW_WIDTH as usize) as f64) * self.scale;
-                let rgba = match self.check_divergence(x, y, self.max_round) {
-                    Some(round) => self.round_to_color(round),
-                    None => [0x00, 0x00, 0x00, 0xff],
-                };
+        // Calculate the byte size of a single row (width * 4 bytes/pixel)
+        let row_size = WINDOW_WIDTH as usize * 4;
 
-                pixel.copy_from_slice(&rgba);
+        frame
+            .par_chunks_exact_mut(row_size)
+            .enumerate()
+            .for_each(|(y_idx, row)| {
+                // Calculate y coordinate once per row
+                let y = max_y - (y_idx as f64) * self.scale;
+
+                row.chunks_exact_mut(4)
+                    .enumerate()
+                    .for_each(|(x_idx, pixel)| {
+                        // Calculate x coordinate for each pixel in the row
+                        let x = min_x + (x_idx as f64) * self.scale;
+                        let rgba = match self.check_divergence(x, y, self.max_round) {
+                            Some(round) => self.round_to_color(round),
+                            None => [0x00, 0x00, 0x00, 0xff],
+                        };
+
+                        pixel.copy_from_slice(&rgba);
+                    });
             });
         self.rendering_time = start_time.elapsed();
         let rendering_time_msg = format!(
