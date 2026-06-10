@@ -21,7 +21,8 @@ struct App {
     input: WinitInputHelper,
     window: Option<Arc<Window>>,
     pixels: Option<Pixels<'static>>,
-    mandelbrot: mandelbrot::Mandelbrot,
+    mb_state: mandelbrot::MandelbrotState,
+    mb_render: mandelbrot::MandelbrotRenderer,
     pressed_pos_x: f64,
     pressed_pos_y: f64,
     pressed_time: Instant,
@@ -37,7 +38,8 @@ impl App {
             input: WinitInputHelper::new(),
             window: None,
             pixels: None,
-            mandelbrot: mandelbrot::Mandelbrot::new(WINDOW_WIDTH, WINDOW_HEIGHT),
+            mb_state: mandelbrot::MandelbrotState::new(WINDOW_WIDTH, WINDOW_HEIGHT),
+            mb_render: mandelbrot::MandelbrotRenderer::new(),
             pressed_pos_x: 0.0,
             pressed_pos_y: 0.0,
             pressed_time: Instant::now(),
@@ -65,7 +67,7 @@ impl App {
             return;
         };
 
-        self.mandelbrot.draw(pixels.frame_mut());
+        self.mb_render.draw(&self.mb_state, pixels.frame_mut());
         if pixels
             .render()
             .map_err(|e| error!("pixels.render() failed: {}", e))
@@ -98,8 +100,8 @@ impl App {
 
         if self.input.key_pressed(KeyCode::Space) {
             self.auto_zoom_param = 0.0;
-            self.mandelbrot.reset();
-            self.mandelbrot.request_redraw();
+            self.mb_state.reset();
+            self.mb_render.request_redraw();
         }
 
         self.update_mouse();
@@ -130,8 +132,8 @@ impl App {
                 if click_interval < 700 {
                     self.double_clicked = true;
                     info!("double clicked");
-                    self.mandelbrot.set_center(pixel_x as f64, pixel_y as f64);
-                    self.mandelbrot.request_redraw();
+                    self.mb_state.set_center(pixel_x as f64, pixel_y as f64);
+                    self.mb_render.request_redraw();
                 } else {
                     self.double_clicked = false;
                     self.pressed_pos_x = pixel_x as f64;
@@ -148,8 +150,8 @@ impl App {
                     -(self.pressed_pos_y - released_pos_y as f64),
                 );
                 info!("drag: ({}, {})", drag_vector_x, drag_vector_y);
-                self.mandelbrot.move_center(drag_vector_x, drag_vector_y);
-                self.mandelbrot.request_redraw();
+                self.mb_state.move_center(drag_vector_x, drag_vector_y);
+                self.mb_render.request_redraw();
             }
         }
     }
@@ -158,8 +160,8 @@ impl App {
         let (_scroll_x, scroll_y) = self.input.scroll_diff();
         if scroll_y != 0.0 {
             info!("scroll: {}", scroll_y);
-            self.mandelbrot.zoom(scroll_y as f64);
-            self.mandelbrot.request_redraw();
+            self.mb_state.zoom(scroll_y as f64);
+            self.mb_render.request_redraw();
         }
 
         if self.input.key_pressed(KeyCode::ShiftLeft) {
@@ -194,11 +196,11 @@ impl App {
             (self.auto_zoom_param, false)
         };
         if zoom_param != 0.0 {
-            let zoom_result = self.mandelbrot.zoom(zoom_param);
+            let zoom_result = self.mb_state.zoom(zoom_param);
             if !zoom_result {
                 self.auto_zoom_param = 0.0;
             }
-            self.mandelbrot.request_redraw();
+            self.mb_render.request_redraw();
         }
 
         if self.input.key_pressed(KeyCode::Escape) {
@@ -233,28 +235,27 @@ impl App {
                 let scale_factor = window.scale_factor();
                 let center_p_pos = PhysicalPosition::new(move_x, move_y);
                 let center_offset: LogicalPosition<f64> = center_p_pos.to_logical(scale_factor);
-                self.mandelbrot
-                    .move_center(center_offset.x, center_offset.y);
-                self.mandelbrot.request_redraw();
+                self.mb_state.move_center(center_offset.x, center_offset.y);
+                self.mb_render.request_redraw();
             }
         }
     }
 
     fn update_info(&mut self) {
         if self.input.key_pressed(KeyCode::KeyI) {
-            self.mandelbrot.info = !self.mandelbrot.info;
-            self.mandelbrot.request_redraw();
+            self.mb_state.toggle_info();
+            self.mb_render.request_redraw();
         }
 
         if self.input.key_pressed(KeyCode::KeyD) {
             println!();
-            println!("x: {}", self.mandelbrot.center_x);
-            println!("y: {}", self.mandelbrot.center_y);
-            println!("scale: {}", self.mandelbrot.scale);
+            println!("x: {}", self.mb_state.center_x());
+            println!("y: {}", self.mb_state.center_y());
+            println!("scale: {}", self.mb_state.scale());
             println!(
                 "rendering time: {}.{:04}[sec]",
-                self.mandelbrot.rendering_time.as_secs(),
-                self.mandelbrot.rendering_time.subsec_millis()
+                self.mb_render.rendering_time.as_secs(),
+                self.mb_render.rendering_time.subsec_millis()
             );
         }
     }
