@@ -5,6 +5,7 @@ use crate::mandelbrot::overlay::draw_text;
 use crate::mandelbrot::palette::rgba_for_round;
 use crate::mandelbrot::MandelbrotState;
 use log::info;
+use qd::Quad;
 use rayon::prelude::*;
 use std::time::{Duration, Instant};
 
@@ -31,8 +32,10 @@ impl MandelbrotRenderer {
         }
 
         let start_time = Instant::now();
-        let min_x = state.center_x() - ((state.scale() * state.width() as f64) / 2.0);
-        let max_y = state.center_y() + ((state.scale() * state.height() as f64) / 2.0);
+        let min_x = state.center_x()
+            - ((state.scale() * Quad::from(state.width() as f64)) / Quad::from(2.0));
+        let max_y = state.center_y()
+            + ((state.scale() * Quad::from(state.height() as f64)) / Quad::from(2.0));
 
         // Calculate the byte size of a single row (width * 4 bytes/pixel)
         let row_size = state.width() as usize * 4;
@@ -42,13 +45,13 @@ impl MandelbrotRenderer {
             .enumerate()
             .for_each(|(y_idx, row)| {
                 // Calculate y coordinate once per row
-                let y = max_y - (y_idx as f64) * state.scale();
+                let y = max_y - Quad::from(y_idx as f64) * state.scale();
 
                 row.chunks_exact_mut(4)
                     .enumerate()
                     .for_each(|(x_idx, pixel)| {
                         // Calculate x coordinate for each pixel in the row
-                        let x = min_x + (x_idx as f64) * state.scale();
+                        let x = min_x + Quad::from(x_idx as f64) * state.scale();
                         let rgba = match escape_time(x, y, state.max_round()) {
                             Some(round) => rgba_for_round(round),
                             None => [0x00, 0x00, 0x00, 0xff],
@@ -71,7 +74,7 @@ impl MandelbrotRenderer {
                 state.height(),
                 5,
                 5,
-                format!("x: {}", state.center_x()).as_str(),
+                format!("x: {:.10E}", state.center_x().0).as_str(),
             );
             draw_text(
                 frame,
@@ -79,7 +82,7 @@ impl MandelbrotRenderer {
                 state.height(),
                 5,
                 17,
-                format!("y: {}", state.center_y()).as_str(),
+                format!("y: {:.10E}", state.center_y().0).as_str(),
             );
             draw_text(
                 frame,
@@ -87,7 +90,7 @@ impl MandelbrotRenderer {
                 state.height(),
                 5,
                 29,
-                format!("scale: {}", state.scale()).as_str(),
+                format!("scale: {:.10E}", state.scale().0).as_str(),
             );
             draw_text(
                 frame,

@@ -1,64 +1,83 @@
 // Copyright 2026 Yabe Kazuhiro
 
 use log::info;
+use qd::Quad;
 
 pub struct MandelbrotState {
-    center_x: f64,
-    center_y: f64,
-    scale: f64,
+    center_x: Quad,
+    center_y: Quad,
+    scale: Quad,
     info: bool,
     width: u32,
     height: u32,
     max_round: usize,
-    min_scale: f64,
-    max_scale: f64,
+    min_scale: Quad,
+    max_scale: Quad,
 }
 
 impl MandelbrotState {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
-            center_x: -0.7,
-            center_y: 0.0,
-            scale: 0.005,
+            center_x: Quad::from(-0.7),
+            center_y: Quad::ZERO,
+            scale: Quad::from(0.005),
             info: true,
             width,
             height,
             max_round: 512,
-            min_scale: f64::EPSILON,
-            max_scale: 0.1,
+            min_scale: Quad::from(1e-30),
+            max_scale: Quad::from(0.1),
         }
     }
 
     pub fn reset(&mut self) {
-        self.center_x = -0.7;
-        self.center_y = 0.0;
-        self.scale = 0.005;
+        self.center_x = Quad::from(-0.7);
+        self.center_y = Quad::ZERO;
+        self.scale = Quad::from(0.005);
         self.info = true;
     }
 
     pub fn move_center(&mut self, x: f64, y: f64) {
-        self.center_x += x * self.scale;
-        self.center_y += y * self.scale;
-        info!("center ({}, {})", self.center_x, self.center_y);
+        self.center_x += Quad::from(x) * self.scale;
+        self.center_y += Quad::from(y) * self.scale;
+        info!(
+            "center ({:.10E}, {:.10E})",
+            self.center_x.0, self.center_y.0
+        );
     }
 
     pub fn set_center(&mut self, x: f64, y: f64) {
-        self.center_x += (x - (self.width as f64 / 2.0)) * self.scale;
-        self.center_y += ((self.height as f64 / 2.0) - y) * self.scale;
-        info!("center ({}, {})", self.center_x, self.center_y);
+        self.center_x += Quad::from(x - (self.width as f64 / 2.0)) * self.scale;
+        self.center_y += Quad::from((self.height as f64 / 2.0) - y) * self.scale;
+        info!(
+            "center ({:.10E}, {:.10E})",
+            self.center_x.0, self.center_y.0
+        );
     }
 
     pub fn zoom(&mut self, in_out: f64) -> bool {
-        self.scale *= 1.07_f64.powf(-in_out);
-        self.max_round = if self.scale > 0.000005 { 512 } else { 1024 };
-        info!("scale {}, max_round {}", self.scale, self.max_round);
+        self.scale *= Quad::from(1.07_f64.powf(-in_out));
+
+        // Dynamically scale max_round up to 16384 based on logarithmic zoom depth
+        let depth = self.scale.0.recip().ln();
+        let calculated_round = if depth > 5.3 {
+            512 + ((depth - 5.3) * 400.0) as usize
+        } else {
+            512
+        };
+        self.max_round = calculated_round.min(16384);
+
+        info!("scale {:.10E}, max_round {}", self.scale.0, self.max_round);
 
         if self.scale > self.max_scale {
             self.scale = self.max_scale;
             return false;
         }
         if self.scale < self.min_scale {
-            info!("scale is smaller than machine epsilon: {}", self.scale);
+            info!(
+                "scale is smaller than double-double epsilon: {:.10E}",
+                self.scale.0
+            );
             self.scale = self.min_scale;
             return false;
         }
@@ -77,15 +96,15 @@ impl MandelbrotState {
         self.max_round
     }
 
-    pub fn center_x(&self) -> f64 {
+    pub fn center_x(&self) -> Quad {
         self.center_x
     }
 
-    pub fn center_y(&self) -> f64 {
+    pub fn center_y(&self) -> Quad {
         self.center_y
     }
 
-    pub fn scale(&self) -> f64 {
+    pub fn scale(&self) -> Quad {
         self.scale
     }
 

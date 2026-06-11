@@ -25,4 +25,3 @@ pub fn rgba_for_round(round: usize) -> [u8; 4] {
 
     [r, g, b, 0xff]
 }
-

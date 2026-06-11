@@ -62,4 +62,3 @@ pub fn draw_text(frame: &mut [u8], width: u32, height: u32, x: usize, y: usize, 
         }
     }
 }
-

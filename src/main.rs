@@ -249,9 +249,9 @@ impl App {
 
         if self.input.key_pressed(KeyCode::KeyD) {
             println!();
-            println!("x: {}", self.mb_state.center_x());
-            println!("y: {}", self.mb_state.center_y());
-            println!("scale: {}", self.mb_state.scale());
+            println!("x: {:.20E}", self.mb_state.center_x().0);
+            println!("y: {:.20E}", self.mb_state.center_y().0);
+            println!("scale: {:.20E}", self.mb_state.scale().0);
             println!(
                 "rendering time: {}.{:04}[sec]",
                 self.mb_render.rendering_time.as_secs(),
