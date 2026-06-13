@@ -12,10 +12,12 @@ computation and rendering pipeline in June 2026.
 | 3 | Periodicity check (Brent) | ~3.5x faster on views containing set interior at high `max_round` |
 | 4 | Escape-round cache + pan reuse | Overlay toggle and pan no longer recompute the whole frame |
 | 5 | Border tracing (Mariani-Silver) | ~4x faster on interior regions not covered by analytic checks |
+| 6 | Perturbation (deep zoom) | ~4.5-5x faster for `scale < 1e-13`, where the f64 fast path is no longer accurate |
 
 Combined effect at the default view (640x480, `max_round` 512): one frame
 went from about 74 ms (single-thread equivalent) to under 2 ms wall time
-with Rayon parallelism.
+with Rayon parallelism. Deep zooms that previously fell back to the slow
+double-double path are now handled by perturbation in f64 (see #6).
 
 ## 1. Release build tuning
 
@@ -84,6 +86,47 @@ smaller than one pixel that does not touch the rectangle border. This is
 the standard behavior of this technique (also used by Fractint); a test
 verifies that the result matches brute force on the default view.
 
+## 6. Perturbation (deep zoom)
+
+For `scale < 1e-13` the f64 fast path (#2) is no longer accurate, and
+every pixel previously fell back to the double-double `escape_time`,
+~5x slower. Perturbation theory removes this: instead of evaluating each
+pixel's full orbit, it computes one high-precision *reference* orbit and
+expresses every pixel as a small f64 delta from it.
+
+* `reference_orbit` (`core.rs`) iterates the view center in
+  double-double once per frame and stores the f64 approximation of each
+  iterate. At `max_round` 16384 this is well under 1 ms, negligible
+  against the per-pixel work.
+* `escape_time_perturbed` (`core.rs`) iterates only the delta in f64:
+  `dz_{n+1} = 2 * Z_n * dz_n + dz_n^2 + dc`. The full value is `Z_n + dz`.
+* Scope: this is a speed-up only. The zoom limit stays `min_scale = 1e-30`
+  (set by the double-double precision of the center coordinate); deeper
+  zooms would require arbitrary-precision coordinates.
+
+Two robustness measures:
+
+* **Rebasing (Zhuoran's method)**: when the full value `Z + dz` becomes
+  smaller than `dz`, or the reference orbit runs out, the full value
+  becomes the new delta and the reference index restarts at 0 (valid
+  because `Z_0 = 0`). This avoids the loss of significance ("glitches")
+  that a single fixed reference suffers near the set, without managing
+  multiple references.
+* **Periodicity check** on the iteration state `(m, dz)`: that state fully
+  determines all later iterations, so an exact repeat proves a cycle and
+  classifies the pixel as interior immediately.
+
+No cardioid/bulb shortcut is applied here: at deep zoom the whole frame
+collapses to a single f64 `c`, so those analytic tests cannot be
+evaluated. Interior pixels therefore cost `max_round` iterations,
+mitigated by the border-tracing fill (#5).
+
+Trade-off: the reference orbit is stored in f64, so pixels right on the
+set boundary can differ from the double-double ground truth by a few
+iterations. Measured against double-double over a 200x150 frame: 0
+mismatches at `scale` 1e-22 and 1e-28, and 15/30000 (0.05%, boundary
+only) at the shallowest perturbation `scale` 1e-15 — visually identical.
+
 ## Benchmark results
 
 640x480, escape computation only (colorize excluded), best of 5,
@@ -99,6 +142,15 @@ Apple Silicon, Rayon parallel:
 The small regression at the default view comes from the coarser parallel
 granularity (30 bands instead of 480 rows); at ~2 ms it is not
 perceptible.
+
+Deep-zoom frames at a seahorse-valley boundary point (full `draw`,
+640x480, best of 3), comparing the old double-double path with
+perturbation (#6):
+
+| Scenario | double-double | perturbation |
+|----------|---------------|--------------|
+| `scale` 1e-15 (`max_round` 12202) | 1322 ms | 273 ms |
+| `scale` 1e-21 (`max_round` 16384) | 226 ms | 50 ms |
 
 Single-thread comparison of the escape kernels (default view):
 
@@ -116,15 +168,18 @@ Single-thread comparison of the escape kernels (default view):
 
 ## Verification
 
-* `cargo test`: f64/double-double consistency, border tracing vs brute
-  force, pan shift vs full recompute.
+* `cargo test`: f64/double-double consistency, perturbation vs
+  double-double and vs f64, border tracing vs brute force, pan shift vs
+  full recompute.
 * `cargo clippy --release`: no warnings.
 
 ## Future work
 
-* **Perturbation theory**: compute one reference orbit at high precision
-  and per-pixel deltas in f64. This is the main lever for deep zooms
-  (`scale < 1e-13`), where the double-double path is still the
-  bottleneck, and would also allow zooming beyond the current 1e-30
-  limit.
-* **SIMD**: vectorize the f64 escape loop (4-8 pixels per lane batch).
+* **Arbitrary-precision coordinates**: storing the center and reference
+  orbit in arbitrary precision (e.g. `dashu`) would lift the current
+  `scale` 1e-30 zoom limit, since perturbation itself does not require
+  the limit — only the reference orbit's precision does.
+* **Series approximation**: skip the first iterations of many pixels by
+  approximating the delta orbit with a power series in `dc`, a common
+  companion to perturbation.
+* **SIMD**: vectorize the f64 escape loops (4-8 pixels per lane batch).

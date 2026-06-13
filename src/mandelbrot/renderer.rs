@@ -1,6 +1,8 @@
 // Copyright 2026 Yabe Kazuhiro
 
-use crate::mandelbrot::core::{escape_time, escape_time_f64, F64_PRECISION_LIMIT};
+use crate::mandelbrot::core::{
+    escape_time_f64, escape_time_perturbed, reference_orbit, F64_PRECISION_LIMIT,
+};
 use crate::mandelbrot::overlay::draw_text;
 use crate::mandelbrot::palette::rgba_for_round;
 use crate::mandelbrot::MandelbrotState;
@@ -259,11 +261,16 @@ impl MandelbrotRenderer {
             };
             compute_bands(&mut self.rounds, width, &f);
         } else {
-            let scale = state.scale();
+            // Perturbation: compute one double-double reference orbit at the
+            // view center per frame; every pixel then iterates only its f64
+            // delta from that orbit.
+            let orbit = reference_orbit(state.center_x(), state.center_y(), max_round);
+            let half_width = state.width() as f64 / 2.0;
+            let half_height = state.height() as f64 / 2.0;
             let f = |x_idx: usize, y_idx: usize| -> u32 {
-                let x = min_x + Quad::from(x_idx as f64) * scale;
-                let y = max_y - Quad::from(y_idx as f64) * scale;
-                match escape_time(x, y, max_round) {
+                let dcx = (x_idx as f64 - half_width) * scale_f64;
+                let dcy = (half_height - y_idx as f64) * scale_f64;
+                match escape_time_perturbed(dcx, dcy, &orbit, max_round) {
                     Some(round) => round as u32,
                     None => IN_SET,
                 }
