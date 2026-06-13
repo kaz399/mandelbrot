@@ -84,6 +84,20 @@ impl MandelbrotState {
         true
     }
 
+    /// Zoom while keeping the screen point `(pixel_x, pixel_y)` at the same
+    /// world coordinate. `in_out > 0` zooms in, `in_out < 0` zooms out.
+    pub fn zoom_at_pixel(&mut self, in_out: f64, pixel_x: f64, pixel_y: f64) -> bool {
+        let old_scale = self.scale;
+        let result = self.zoom(in_out);
+        // wx = center_x + (pixel_x - width/2) * old_scale
+        //    = center_x' + (pixel_x - width/2) * self.scale
+        // => center_x' = center_x + (pixel_x - width/2) * (old_scale - self.scale)
+        let scale_diff = old_scale - self.scale;
+        self.center_x += Quad::from(pixel_x - self.width as f64 / 2.0) * scale_diff;
+        self.center_y += Quad::from(self.height as f64 / 2.0 - pixel_y) * scale_diff;
+        result
+    }
+
     pub fn width(&self) -> u32 {
         self.width
     }

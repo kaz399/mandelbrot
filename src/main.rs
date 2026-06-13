@@ -17,19 +17,32 @@ mod mandelbrot;
 const WINDOW_WIDTH: u32 = 640;
 const WINDOW_HEIGHT: u32 = 480;
 
+/// Minimum drag distance (pixels) before a left-button movement is treated
+/// as a pan rather than a click.
+const DRAG_THRESHOLD: f64 = 5.0;
+/// Maximum interval (ms) between clicks to be counted as a double-click.
+const DOUBLE_CLICK_MS: u128 = 400;
+/// Per-frame zoom step applied during auto-zoom.
+const AUTO_ZOOM_STEP: f64 = 0.3;
+
 struct App {
     input: WinitInputHelper,
     window: Option<Arc<Window>>,
     pixels: Option<Pixels<'static>>,
     mb_state: mandelbrot::MandelbrotState,
     mb_render: mandelbrot::MandelbrotRenderer,
+    // Click / drag tracking
     pressed_pos_x: f64,
     pressed_pos_y: f64,
     pressed_time: Instant,
-    double_clicked: bool,
-    shiftkey_pressed: bool,
-    altkey_pressed: bool,
-    auto_zoom_param: f64,
+    is_double_click: bool,
+    drag_occurred: bool,
+    /// Axis lock for Shift+drag: Some(true) = horizontal, Some(false) = vertical
+    drag_axis: Option<bool>,
+    drag_last_x: f64,
+    drag_last_y: f64,
+    // Auto zoom
+    auto_zoom_active: bool,
 }
 
 impl App {
@@ -43,10 +56,12 @@ impl App {
             pressed_pos_x: 0.0,
             pressed_pos_y: 0.0,
             pressed_time: Instant::now(),
-            double_clicked: false,
-            shiftkey_pressed: false,
-            altkey_pressed: false,
-            auto_zoom_param: 0.0,
+            is_double_click: false,
+            drag_occurred: false,
+            drag_axis: None,
+            drag_last_x: 0.0,
+            drag_last_y: 0.0,
+            auto_zoom_active: false,
         }
     }
 
@@ -99,7 +114,7 @@ impl App {
         }
 
         if self.input.key_pressed(KeyCode::Space) {
-            self.auto_zoom_param = 0.0;
+            self.auto_zoom_active = false;
             self.mb_state.reset();
             self.mb_render.request_recompute();
         }
@@ -124,89 +139,172 @@ impl App {
         )
     }
 
+    fn shift_held(&self) -> bool {
+        self.input.key_held(KeyCode::ShiftLeft) || self.input.key_held(KeyCode::ShiftRight)
+    }
+
+    fn ctrl_held(&self) -> bool {
+        self.input.key_held(KeyCode::ControlLeft) || self.input.key_held(KeyCode::ControlRight)
+    }
+
     fn update_mouse(&mut self) {
+        let cursor_pixel = self.cursor_pixel();
+        let shift = self.shift_held();
+
+        // --- Left button pressed ---
         if self.input.mouse_pressed(MouseButton::Left) {
-            if let Some((pixel_x, pixel_y)) = self.cursor_pixel() {
-                let click_interval = self.pressed_time.elapsed().as_millis();
-                info!("click interval {}", click_interval);
-                if click_interval < 700 {
-                    self.double_clicked = true;
-                    info!("double clicked");
-                    self.mb_state.set_center(pixel_x as f64, pixel_y as f64);
-                    self.mb_render.request_recompute();
-                } else {
-                    self.double_clicked = false;
-                    self.pressed_pos_x = pixel_x as f64;
-                    self.pressed_pos_y = pixel_y as f64;
-                }
+            if let Some((px, py)) = cursor_pixel {
+                let elapsed = self.pressed_time.elapsed().as_millis();
                 self.pressed_time = Instant::now();
+
+                if elapsed < DOUBLE_CLICK_MS && !self.drag_occurred {
+                    // Double click: zoom in at cursor
+                    self.is_double_click = true;
+                    self.mb_state.zoom_at_pixel(3.0, px as f64, py as f64);
+                    self.mb_render.request_recompute();
+                    info!("double click zoom at ({}, {})", px, py);
+                } else {
+                    // Start of a new click or drag
+                    self.is_double_click = false;
+                    self.drag_occurred = false;
+                    self.drag_axis = None;
+                    self.pressed_pos_x = px as f64;
+                    self.pressed_pos_y = py as f64;
+                    self.drag_last_x = px as f64;
+                    self.drag_last_y = py as f64;
+                }
             }
         }
 
-        if self.input.mouse_released(MouseButton::Left) && !self.double_clicked {
-            if let Some((released_pos_x, released_pos_y)) = self.cursor_pixel() {
-                let (drag_vector_x, drag_vector_y) = (
-                    self.pressed_pos_x - released_pos_x as f64,
-                    -(self.pressed_pos_y - released_pos_y as f64),
-                );
-                info!("drag: ({}, {})", drag_vector_x, drag_vector_y);
-                self.mb_state.move_center(drag_vector_x, drag_vector_y);
-                self.mb_render.request_recompute();
+        // --- Left button held: real-time pan ---
+        if self.input.mouse_held(MouseButton::Left) && !self.is_double_click {
+            if let Some((px, py)) = cursor_pixel {
+                let px = px as f64;
+                let py = py as f64;
+                let dist = ((px - self.pressed_pos_x).powi(2)
+                    + (py - self.pressed_pos_y).powi(2))
+                .sqrt();
+
+                if self.drag_occurred || dist >= DRAG_THRESHOLD {
+                    if !self.drag_occurred {
+                        // First frame crossing the drag threshold: determine axis lock
+                        self.drag_occurred = true;
+                        if shift {
+                            let adx = (px - self.pressed_pos_x).abs();
+                            let ady = (py - self.pressed_pos_y).abs();
+                            self.drag_axis = Some(adx >= ady);
+                        }
+                    }
+
+                    let raw_dx = self.drag_last_x - px;
+                    let raw_dy = -(self.drag_last_y - py);
+                    let (move_x, move_y) = match self.drag_axis {
+                        Some(true) => (raw_dx, 0.0),   // horizontal lock
+                        Some(false) => (0.0, raw_dy),  // vertical lock
+                        None => (raw_dx, raw_dy),
+                    };
+
+                    if move_x != 0.0 || move_y != 0.0 {
+                        self.mb_state.move_center(move_x, move_y);
+                        self.mb_render.request_recompute();
+                    }
+
+                    self.drag_last_x = px;
+                    self.drag_last_y = py;
+                }
             }
+        }
+
+        // --- Left button released ---
+        if self.input.mouse_released(MouseButton::Left)
+            && !self.drag_occurred
+            && !self.is_double_click
+        {
+            if shift {
+                // Shift+click: zoom in at clicked point
+                self.mb_state
+                    .zoom_at_pixel(3.0, self.pressed_pos_x, self.pressed_pos_y);
+                info!("shift-click zoom at ({}, {})", self.pressed_pos_x, self.pressed_pos_y);
+            } else {
+                // Single click: center on clicked point
+                self.mb_state
+                    .set_center(self.pressed_pos_x, self.pressed_pos_y);
+                info!("click center at ({}, {})", self.pressed_pos_x, self.pressed_pos_y);
+            }
+            self.mb_render.request_recompute();
+        }
+
+        // --- Right click: zoom out at cursor ---
+        if self.input.mouse_pressed(MouseButton::Right) {
+            if let Some((px, py)) = cursor_pixel {
+                self.mb_state.zoom_at_pixel(-3.0, px as f64, py as f64);
+            } else {
+                self.mb_state.zoom(-3.0);
+            }
+            self.mb_render.request_recompute();
+            info!("right click zoom out");
+        }
+
+        // --- Middle click: reset ---
+        if self.input.mouse_pressed(MouseButton::Middle) {
+            self.auto_zoom_active = false;
+            self.mb_state.reset();
+            self.mb_render.request_recompute();
+            info!("middle click reset");
+        }
+
+        // --- Scroll: zoom at cursor (Ctrl = fine zoom) ---
+        let (_scroll_x, scroll_y) = self.input.scroll_diff();
+        if scroll_y != 0.0 {
+            let step = if self.ctrl_held() {
+                scroll_y as f64 * 0.4
+            } else {
+                scroll_y as f64
+            };
+            if let Some((px, py)) = cursor_pixel {
+                self.mb_state.zoom_at_pixel(step, px as f64, py as f64);
+            } else {
+                self.mb_state.zoom(step);
+            }
+            self.mb_render.request_recompute();
         }
     }
 
     fn update_zoom(&mut self) {
-        let (_scroll_x, scroll_y) = self.input.scroll_diff();
-        if scroll_y != 0.0 {
-            info!("scroll: {}", scroll_y);
-            self.mb_state.zoom(scroll_y as f64);
+        let shift = self.shift_held();
+
+        // = / + key: zoom in (Equal covers both = and + on the same physical key)
+        if self.input.key_pressed(KeyCode::Equal) {
+            let step = if shift { 0.5 } else { 3.0 };
+            self.mb_state.zoom(step);
             self.mb_render.request_recompute();
         }
 
-        if self.input.key_pressed(KeyCode::ShiftLeft) {
-            self.shiftkey_pressed = true;
-        } else if self.input.key_released(KeyCode::ShiftLeft) {
-            self.shiftkey_pressed = false;
-        }
-
-        if self.input.key_pressed(KeyCode::AltLeft) {
-            self.altkey_pressed = true;
-        } else if self.input.key_released(KeyCode::AltLeft) {
-            self.altkey_pressed = false;
-        }
-
-        let calc_zoom_param = |direction: f64| {
-            if self.altkey_pressed {
-                (0.4 * direction, true)
-            } else if self.auto_zoom_param != 0.0 {
-                (0.0, true)
-            } else if self.shiftkey_pressed {
-                (0.1 * direction, false)
-            } else {
-                (3.0 * direction, false)
-            }
-        };
-
-        let (zoom_param, auto_zoom_update) = if self.input.key_pressed(KeyCode::PageUp) {
-            calc_zoom_param(1.0)
-        } else if self.input.key_pressed(KeyCode::PageDown) {
-            calc_zoom_param(-1.0)
-        } else {
-            (self.auto_zoom_param, false)
-        };
-        if zoom_param != 0.0 {
-            let zoom_result = self.mb_state.zoom(zoom_param);
-            if !zoom_result {
-                self.auto_zoom_param = 0.0;
-            }
+        // - key: zoom out
+        if self.input.key_pressed(KeyCode::Minus) {
+            let step = if shift { 0.5 } else { 3.0 };
+            self.mb_state.zoom(-step);
             self.mb_render.request_recompute();
         }
 
+        // A: toggle auto zoom
+        if self.input.key_pressed(KeyCode::KeyA) {
+            self.auto_zoom_active = !self.auto_zoom_active;
+            info!("auto zoom: {}", self.auto_zoom_active);
+        }
+
+        // Escape: stop auto zoom
         if self.input.key_pressed(KeyCode::Escape) {
-            self.auto_zoom_param = 0.0;
-        } else if auto_zoom_update {
-            self.auto_zoom_param = zoom_param;
+            self.auto_zoom_active = false;
+        }
+
+        // Apply auto zoom each frame
+        if self.auto_zoom_active {
+            let result = self.mb_state.zoom(AUTO_ZOOM_STEP);
+            if !result {
+                self.auto_zoom_active = false;
+            }
+            self.mb_render.request_recompute();
         }
     }
 
