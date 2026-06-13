@@ -1,0 +1,3 @@
+[build]
+# Enable CPU-specific instructions (especially FMA, which qd relies on heavily)
+rustflags = ["-C", "target-cpu=native"]

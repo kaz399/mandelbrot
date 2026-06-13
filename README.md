@@ -31,8 +31,13 @@ cargo run --release
 * <kbd>Escape</kbd> : stop auto zoom
 * <kbd>Q</kbd> : quit
 
+## Documents
+
+* [OPTIMIZATION.md](OPTIMIZATION.md) ([Japanese](OPTIMIZATION_ja.md)) : rendering performance optimization notes
+
 ## History
 
+June 13, 2026: Improve performance (see [OPTIMIZATION.md](OPTIMIZATION.md))  
 June 25, 2021: Support auto zoom function  
 June 24, 2021: Support keyboard control and information display  
 June 23, 2021: Improve performance  

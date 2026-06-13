@@ -101,7 +101,7 @@ impl App {
         if self.input.key_pressed(KeyCode::Space) {
             self.auto_zoom_param = 0.0;
             self.mb_state.reset();
-            self.mb_render.request_redraw();
+            self.mb_render.request_recompute();
         }
 
         self.update_mouse();
@@ -133,7 +133,7 @@ impl App {
                     self.double_clicked = true;
                     info!("double clicked");
                     self.mb_state.set_center(pixel_x as f64, pixel_y as f64);
-                    self.mb_render.request_redraw();
+                    self.mb_render.request_recompute();
                 } else {
                     self.double_clicked = false;
                     self.pressed_pos_x = pixel_x as f64;
@@ -151,7 +151,7 @@ impl App {
                 );
                 info!("drag: ({}, {})", drag_vector_x, drag_vector_y);
                 self.mb_state.move_center(drag_vector_x, drag_vector_y);
-                self.mb_render.request_redraw();
+                self.mb_render.request_recompute();
             }
         }
     }
@@ -161,7 +161,7 @@ impl App {
         if scroll_y != 0.0 {
             info!("scroll: {}", scroll_y);
             self.mb_state.zoom(scroll_y as f64);
-            self.mb_render.request_redraw();
+            self.mb_render.request_recompute();
         }
 
         if self.input.key_pressed(KeyCode::ShiftLeft) {
@@ -200,7 +200,7 @@ impl App {
             if !zoom_result {
                 self.auto_zoom_param = 0.0;
             }
-            self.mb_render.request_redraw();
+            self.mb_render.request_recompute();
         }
 
         if self.input.key_pressed(KeyCode::Escape) {
@@ -236,7 +236,7 @@ impl App {
                 let center_p_pos = PhysicalPosition::new(move_x, move_y);
                 let center_offset: LogicalPosition<f64> = center_p_pos.to_logical(scale_factor);
                 self.mb_state.move_center(center_offset.x, center_offset.y);
-                self.mb_render.request_redraw();
+                self.mb_render.request_recompute();
             }
         }
     }
@@ -253,7 +253,7 @@ impl App {
             println!("y: {:.20E}", self.mb_state.center_y().0);
             println!("scale: {:.20E}", self.mb_state.scale().0);
             println!(
-                "rendering time: {}.{:04}[sec]",
+                "rendering time: {}.{:03}[sec]",
                 self.mb_render.rendering_time.as_secs(),
                 self.mb_render.rendering_time.subsec_millis()
             );
